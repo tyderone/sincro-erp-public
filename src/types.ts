@@ -9,6 +9,10 @@ export interface MarketplaceChannel {
   syncInterval: string;
   quotaUsed: number;
   quotaLimit: number;
+  region?: string;
+  apiKey?: string;
+  shopIdCode?: string;
+  autoSyncEnabled?: boolean;
 }
 
 export interface ChannelMapping {
@@ -28,9 +32,11 @@ export interface MasterProduct {
   costPrice: number;
   sellingPrice: number;
   masterStock: number;
-  allocatedStock: number; // Stock currently locked for pending orders
-  image: string;
+  allocatedStock: number;
+  image?: string;
   mappings: ChannelMapping[];
+  status?: 'active' | 'draft';
+  skuType?: string;
 }
 
 export interface OrderItem {
@@ -38,12 +44,15 @@ export interface OrderItem {
   productName: string;
   quantity: number;
   price: number;
+  productId?: string;
 }
 
 export interface Order {
   id: string;
   channelOrderId: string;
   channel: 'Shopee' | 'Tokopedia' | 'TikTok Shop' | 'Lazada' | 'WooCommerce' | 'Shopify';
+  storeId?: string;
+  storeName?: string;
   customerName: string;
   customerEmail?: string;
   customerPhone?: string;
