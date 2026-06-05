@@ -1,0 +1,8 @@
+{
+  "name": "Remix: Remix: Sincro OMS",
+  "description": "Professional Omnichannel E-commerce ERP \u0026 Order Management System for Shopee, Tokopedia, TikTok Shop, and Lazada. Features real-time stock sync, advanced inventory mapping, self-serve simulations, and data analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
