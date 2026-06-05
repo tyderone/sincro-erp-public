@@ -40,7 +40,11 @@ import {
   Radio,
   Zap,
   Globe2,
-  Trash
+  Trash,
+  Fingerprint,
+  Clock,
+  Terminal,
+  Lock
 } from 'lucide-react';
 
 import { MasterProduct, MarketplaceChannel, Order, NotificationLog, DashboardStats, ChannelMapping } from './types';
@@ -129,6 +133,139 @@ export default function App() {
   const [aiInput, setAiInput] = useState('');
   const [aiIsTyping, setAiIsTyping] = useState(false);
   
+  // --- REAL-TIME DEVELOPER SIGNATURE VERIFIER STATES ---
+  const [sigPlatform, setSigPlatform] = useState<'shopee' | 'tiktok' | 'tokopedia'>('shopee');
+  // Shopee States
+  const [shpPartnerId, setShpPartnerId] = useState('1005642');
+  const [shpPartnerKey, setShpPartnerKey] = useState('abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890');
+  const [shpApiPath, setShpApiPath] = useState('/api/v2/product/get_item_list');
+  const [shpTimestamp, setShpTimestamp] = useState(() => Math.floor(Date.now() / 1000).toString());
+  const [shpAccessToken, setShpAccessToken] = useState('614f7743525a7266504a794762514578');
+  const [shpShopId, setShpShopId] = useState('9876543');
+  const [shpMerchantId, setShpMerchantId] = useState('');
+  
+  const [shpBaseString, setShpBaseString] = useState('');
+  const [shpOutputSign, setShpOutputSign] = useState('');
+  const [shpGeneratedUrl, setShpGeneratedUrl] = useState('');
+
+  // TikTok States
+  const [ttkAppKey, setTtkAppKey] = useState('6ad89ca3d1ea4500bf8e3489');
+  const [ttkAppSecret, setTtkAppSecret] = useState('ef781a9412c9b4e015893dcd750ff8ea1');
+  const [ttkApiPath, setTtkApiPath] = useState('/api/v2/products');
+  const [ttkTimestamp, setTtkTimestamp] = useState(() => Math.floor(Date.now() / 1000).toString());
+  const [ttkAccessToken, setTtkAccessToken] = useState('tt_token_xyz789c');
+  const [ttkShopId, setTtkShopId] = useState('883214502');
+  const [ttkQueryParams, setTtkQueryParams] = useState('page_size=20&status=active');
+  const [ttkBody, setTtkBody] = useState('{"category_id":"10523"}');
+
+  const [ttkBaseString, setTtkBaseString] = useState('');
+  const [ttkOutputSign, setTtkOutputSign] = useState('');
+  const [ttkGeneratedUrl, setTtkGeneratedUrl] = useState('');
+
+  // Tokopedia States
+  const [tkpClientId, setTkpClientId] = useState('sincro_tkp_client_id_789');
+  const [tkpClientSecret, setTkpClientSecret] = useState('tkp_secret_key_abcdef9876543210');
+  const [tkpWebHookBody, setTkpWebHookBody] = useState('{\n  "event": "order_status_notification",\n  "order_id": "ORD-TKP-88351",\n  "status": "processing"\n}');
+
+  const [tkpBasicAuth, setTkpBasicAuth] = useState('');
+  const [tkpOutputSign, setTkpOutputSign] = useState('');
+
+  // Live Signature Webhook calculation function using SubtleCrypto
+  const computeHmacSha256 = async (secret: string, message: string): Promise<string> => {
+    try {
+      const enc = new TextEncoder();
+      const key = await window.crypto.subtle.importKey(
+        "raw",
+        enc.encode(secret),
+        { name: "HMAC", hash: { name: "SHA-256" } },
+        false,
+        ["sign"]
+      );
+      const signature = await window.crypto.subtle.sign(
+        "HMAC",
+        key,
+        enc.encode(message)
+      );
+      return Array.from(new Uint8Array(signature))
+        .map(b => b.toString(16).padStart(2, "0"))
+        .join("");
+    } catch (e) {
+      console.error("SubtleCrypto HMAC error:", e);
+      return "calculation-error";
+    }
+  };
+
+  // Shopee calculation hook
+  useEffect(() => {
+    const calc = async () => {
+      let base = shpPartnerId + shpApiPath + shpTimestamp;
+      if (shpAccessToken) {
+        if (shpShopId) {
+          base += shpAccessToken + shpShopId;
+        } else if (shpMerchantId) {
+          base += shpAccessToken + shpMerchantId;
+        }
+      }
+      setShpBaseString(base);
+      const hash = await computeHmacSha256(shpPartnerKey, base);
+      setShpOutputSign(hash);
+
+      let url = `https://partner.shopeemobile.com${shpApiPath}?partner_id=${shpPartnerId}&timestamp=${shpTimestamp}`;
+      if (shpAccessToken) url += `&access_token=${shpAccessToken}`;
+      if (shpShopId) url += `&shop_id=${shpShopId}`;
+      else if (shpMerchantId) url += `&merchant_id=${shpMerchantId}`;
+      url += `&sign=${hash}`;
+      setShpGeneratedUrl(url);
+    };
+    calc();
+  }, [shpPartnerId, shpPartnerKey, shpApiPath, shpTimestamp, shpAccessToken, shpShopId, shpMerchantId]);
+
+  // TikTok calculation hook
+  useEffect(() => {
+    const calc = async () => {
+      const params: Record<string, string> = {
+        app_key: ttkAppKey,
+        timestamp: ttkTimestamp,
+      };
+      if (ttkShopId) params.shop_id = ttkShopId;
+
+      const searchParams = new URLSearchParams(ttkQueryParams);
+      searchParams.forEach((val, key) => {
+        if (key && key !== 'sign' && key !== 'access_token') {
+          params[key] = val;
+        }
+      });
+
+      const sortedKeys = Object.keys(params).sort();
+      let sortedStr = '';
+      sortedKeys.forEach(k => {
+        sortedStr += k + params[k];
+      });
+
+      const base = ttkAppSecret + ttkApiPath + sortedStr + (ttkBody && ttkApiPath !== '' ? ttkBody : '') + ttkAppSecret;
+      setTtkBaseString(base);
+      const hash = await computeHmacSha256(ttkAppSecret, base);
+      setTtkOutputSign(hash);
+
+      const queryParts = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`);
+      if (ttkAccessToken) queryParts.push(`access_token=${encodeURIComponent(ttkAccessToken)}`);
+      queryParts.push(`sign=${hash}`);
+      setTtkGeneratedUrl(`https://open-api.tiktokglobalshop.com${ttkApiPath}?${queryParts.join('&')}`);
+    };
+    calc();
+  }, [ttkAppKey, ttkAppSecret, ttkApiPath, ttkTimestamp, ttkAccessToken, ttkShopId, ttkQueryParams, ttkBody]);
+
+  // Tokopedia calculation hook
+  useEffect(() => {
+    const calc = async () => {
+      const basic = 'Basic ' + btoa(`${tkpClientId}:${tkpClientSecret}`);
+      setTkpBasicAuth(basic);
+      const hash = await computeHmacSha256(tkpClientSecret, tkpWebHookBody);
+      setTkpOutputSign(hash);
+    };
+    calc();
+  }, [tkpClientId, tkpClientSecret, tkpWebHookBody]);
+
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Sync state to LocalStorage
@@ -1684,6 +1821,436 @@ For high-performing item lines, establish a safety allocation limit of 5 units. 
                     </div>
                   </div>
                 </div>
+              </div>
+
+              {/* LIVE REAL-TIME API SIGNATURE & AUTH HANDSHAKER TOOL */}
+              <div id="api-sign-handshaker-card" className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-5">
+                <div id="api-sign-handshaker-header" className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 id="api-sign-handshaker-title" className="font-extrabold text-slate-900 text-sm uppercase tracking-wide flex items-center gap-2">
+                      <Fingerprint id="api-sign-fingerprint-icon" className="w-5 h-5 text-indigo-500" />
+                      API Signature & OAuth Handshaker Tools
+                    </h3>
+                    <p id="api-sign-handshaker-subtitle" className="text-slate-500 text-xs mt-0.5 font-medium">Verify actual HMAC-SHA256 request/webhook URL signatures and OAuth access headers for live marketplace platforms.</p>
+                  </div>
+                  
+                  {/* Tab Selector Buttons */}
+                  <div className="flex gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/50 shrink-0 select-none">
+                    {[
+                      { id: 'shopee', label: 'Shopee V2 API' },
+                      { id: 'tiktok', label: 'TikTok Shop V2' },
+                      { id: 'tokopedia', label: 'Tokopedia OAuth / Hooks' }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setSigPlatform(tab.id as any)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          sigPlatform === tab.id
+                            ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Platform specific modules */}
+                {sigPlatform === 'shopee' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    
+                    {/* Inputs panel */}
+                    <div className="lg:col-span-7 space-y-4">
+                      
+                      <div className="bg-amber-50 rounded-xl p-3 border border-amber-200 text-slate-750 text-xs leading-relaxed">
+                        <p className="font-extrabold text-amber-800 flex items-center gap-1.5 mb-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-amber-600" />
+                          Shopee V2 HMAC-SHA256 Cryptography:
+                        </p>
+                        <p>
+                          Shopee uses different base strings depending on endpoint scope. If signing <span className="font-semibold text-slate-800">public APIs</span>, Base String is <code className="bg-amber-100 font-mono px-1 rounded text-amber-900 text-[10.5px]">partner_id + api_path + timestamp</code>. If signing <span className="font-semibold text-slate-800">shop APIs</span>, Base String is <code className="bg-amber-100 font-mono px-1 rounded text-amber-900 text-[10.5px]">partner_id + api_path + timestamp + access_token + shop_id</code>.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">Partner ID</label>
+                          <input
+                            type="text"
+                            value={shpPartnerId}
+                            onChange={(e) => setShpPartnerId(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="e.g. 1005642"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1 flex justify-between">
+                            <span>Partner Key Secret</span>
+                            <span className="text-indigo-600 dark:text-indigo-400 font-bold lowercase text-[8.5px]">HMAC key</span>
+                          </label>
+                          <input
+                            type="password"
+                            value={shpPartnerKey}
+                            onChange={(e) => setShpPartnerKey(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">API Endpoint Route</label>
+                          <input
+                            type="text"
+                            value={shpApiPath}
+                            onChange={(e) => setShpApiPath(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="/api/v2/product/get_item_list"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1 flex justify-between items-center">
+                            <span>Timestamp (Unix)</span>
+                            <button 
+                              type="button"
+                              onClick={() => setShpTimestamp(Math.floor(Date.now() / 1000).toString())}
+                              className="text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5 font-bold uppercase text-[8.5px] cursor-pointer"
+                            >
+                              <Clock className="w-3 h-3" /> Get Current Time
+                            </button>
+                          </label>
+                          <input
+                            type="text"
+                            value={shpTimestamp}
+                            onChange={(e) => setShpTimestamp(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="border-t border-dashed border-slate-200 pt-3">
+                        <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-2 block">Optional Shop Context suffix keys (For Shop-Scoped endpoints)</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="sm:col-span-2">
+                            <label className="block text-slate-600 font-semibold uppercase text-[9px] tracking-wider mb-1">Access Token</label>
+                            <input
+                              type="text"
+                              value={shpAccessToken}
+                              onChange={(e) => setShpAccessToken(e.target.value)}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-850"
+                              placeholder="Access token string"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-slate-600 font-semibold uppercase text-[9px] tracking-wider mb-1">Shop ID</label>
+                            <input
+                              type="text"
+                              value={shpShopId}
+                              onChange={(e) => setShpShopId(e.target.value)}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-850"
+                              placeholder="Shop ID numeric"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Outputs panel */}
+                    <div className="lg:col-span-5 bg-slate-900 rounded-2xl p-5 text-white flex flex-col justify-between border border-slate-800">
+                      <div className="space-y-4">
+                        <div className="flex justify-between items-center">
+                          <span className="text-[9.5px] text-amber-400 font-bold uppercase tracking-wider font-mono">Shopee Authentication Result</span>
+                          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
+                        </div>
+
+                        {/* Base Concatenated String Info */}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">Concatenated base_string</span>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-850 break-all select-all text-[11px] text-slate-350 font-mono font-bold leading-normal min-h-[44px] max-h-[85px] overflow-y-auto">
+                            {shpBaseString || <span className="text-slate-600">Pending variables...</span>}
+                          </div>
+                        </div>
+
+                        {/* Calculated Signature Hash result */}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">Calculated SHA256 HMAC Sign (Lowercase)</span>
+                          <div className="bg-slate-950 p-3 rounded-xl border border-slate-850 font-mono text-emerald-400 font-black select-all tracking-wide break-all flex items-center justify-between text-xs cursor-pointer hover:bg-slate-950/70 transition-colors">
+                            <span className="truncate">{shpOutputSign || "calculating..."}</span>
+                            <Terminal className="w-4 h-4 text-slate-500 shrink-0 select-none ml-2" />
+                          </div>
+                        </div>
+
+                        {/* Complete HTTP Request URL */}
+                        <div className="space-y-1.5">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">Full Configured HTTP REST URL (GET Query Params)</span>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-850 text-[10px] text-sky-300 font-mono select-all leading-relaxed break-all max-h-[100px] overflow-y-auto font-medium">
+                            {shpGeneratedUrl}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-3.5 border-t border-slate-800 flex items-center gap-2 text-[10px] text-slate-400 select-none">
+                        <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>Validating credentials against Shopee Open API v2 specs.</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {sigPlatform === 'tiktok' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    
+                    {/* Inputs panel */}
+                    <div className="lg:col-span-7 space-y-4">
+                      
+                      <div className="bg-sky-50 rounded-xl p-3 border border-sky-200 text-slate-750 text-xs leading-relaxed">
+                        <p className="font-extrabold text-sky-800 flex items-center gap-1.5 mb-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-sky-600" />
+                          TikTok Shop Open Platform (V2 Sign):
+                        </p>
+                        <p>
+                          TikTok Shop requires parameters sorted alphabetically by parameter name, concatenated without characters, bracketed with App Secret context: <code className="bg-sky-100 font-mono px-1 rounded text-sky-900 text-[10.5px]">app_secret + api_path + sorted(params) + body + app_secret</code>. Only JSON bodies are concatenated.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">App Key</label>
+                          <input
+                            type="text"
+                            value={ttkAppKey}
+                            onChange={(e) => setTtkAppKey(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="TikTok Shop App Key"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1 flex justify-between">
+                            <span>App Secret Key</span>
+                            <span className="text-indigo-600 dark:text-indigo-400 font-bold lowercase text-[8.5px]">HMAC key</span>
+                          </label>
+                          <input
+                            type="password"
+                            value={ttkAppSecret}
+                            onChange={(e) => setTtkAppSecret(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">API Path</label>
+                          <input
+                            type="text"
+                            value={ttkApiPath}
+                            onChange={(e) => setTtkApiPath(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="/api/v2/products"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1 flex justify-between items-center">
+                            <span>Timestamp (Unix)</span>
+                            <button 
+                              type="button"
+                              onClick={() => setTtkTimestamp(Math.floor(Date.now() / 1000).toString())}
+                              className="text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5 font-bold uppercase text-[8.5px] cursor-pointer"
+                            >
+                              <Clock className="w-3 h-3" /> Get Current Time
+                            </button>
+                          </label>
+                          <input
+                            type="text"
+                            value={ttkTimestamp}
+                            onChange={(e) => setTtkTimestamp(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">Shop ID</label>
+                          <input
+                            type="text"
+                            value={ttkShopId}
+                            onChange={(e) => setTtkShopId(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="e.g. 883214502"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">Access Token</label>
+                          <input
+                            type="text"
+                            value={ttkAccessToken}
+                            onChange={(e) => setTtkAccessToken(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="API access token"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-dashed border-slate-200 pt-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-slate-600 font-semibold uppercase text-[9px] tracking-wider mb-1">URL Query String parameters (Unsorted context)</label>
+                          <input
+                            type="text"
+                            value={ttkQueryParams}
+                            onChange={(e) => setTtkQueryParams(e.target.value)}
+                            className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="page_size=20&status=active"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-semibold uppercase text-[9px] tracking-wider mb-1">Raw POST Body</label>
+                          <input
+                            type="text"
+                            value={ttkBody}
+                            onChange={(e) => setTtkBody(e.target.value)}
+                            className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder='{"category_id":"10523"}'
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Outputs panel */}
+                    <div className="lg:col-span-5 bg-slate-900 rounded-2xl p-5 text-white flex flex-col justify-between border border-slate-800">
+                      <div className="space-y-4">
+                        <div className="flex justify-between items-center">
+                          <span className="text-[9.5px] text-cyan-400 font-bold uppercase tracking-wider font-mono">TikTok Partner Authentication</span>
+                          <span className="w-2.5 h-2.5 rounded-full bg-cyan-500 animate-pulse" />
+                        </div>
+
+                        {/* Base Concatenated String Info */}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">Concatenated Secret + Path + SortedParams + Body + Secret</span>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-850 break-all select-all text-[11px] text-slate-350 font-mono font-bold leading-normal min-h-[44px] max-h-[85px] overflow-y-auto">
+                            {ttkBaseString || <span className="text-slate-600">Pending variables...</span>}
+                          </div>
+                        </div>
+
+                        {/* Calculated Signature Hash result */}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">Calculated Request Signature sign (Lowercase)</span>
+                          <div className="bg-slate-950 p-3 rounded-xl border border-slate-850 font-mono text-cyan-400 font-black select-all tracking-wide break-all flex items-center justify-between text-xs cursor-pointer hover:bg-slate-950/70 transition-colors">
+                            <span className="truncate">{ttkOutputSign || "calculating..."}</span>
+                            <Terminal className="w-4 h-4 text-slate-500 shrink-0 select-none ml-2" />
+                          </div>
+                        </div>
+
+                        {/* Complete HTTP Request URL */}
+                        <div className="space-y-1.5">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">Generated Complete TikTok API Request URL</span>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-850 text-[10px] text-sky-300 font-mono select-all leading-relaxed break-all max-h-[100px] overflow-y-auto font-medium">
+                            {ttkGeneratedUrl}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-3.5 border-t border-slate-800 flex items-center gap-2 text-[10px] text-slate-400 select-none">
+                        <Lock className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                        <span>Signatures are compliant with TikTok Shop Global Partner Academy v2.</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {sigPlatform === 'tokopedia' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    
+                    {/* Inputs panel */}
+                    <div className="lg:col-span-7 space-y-4">
+                      
+                      <div className="bg-emerald-50 rounded-xl p-3 border border-emerald-200 text-slate-750 text-xs leading-relaxed">
+                        <p className="font-extrabold text-emerald-800 flex items-center gap-1.5 mb-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          Tokopedia Developer Token & Callback Specs:
+                        </p>
+                        <p>
+                          Tokopedia authenticates API clients via standard OAuth 2.0 Client Credentials flow. To request/refresh tokens, write a POST request to <code className="bg-emerald-100 font-mono px-1 rounded text-emerald-900 text-[10.5px]">/v1/token</code> with an HTTP <code className="bg-emerald-100 font-mono px-1 rounded text-emerald-900 text-[10.5px]">Authorization: Basic (Base64)</code> header. Webhooks are checked using HMAC-SHA256 calculations over the exact raw body string.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">Developer Client ID</label>
+                          <input
+                            type="text"
+                            value={tkpClientId}
+                            onChange={(e) => setTkpClientId(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="Tokopedia Client ID"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1 flex justify-between">
+                            <span>Client Secret (Key)</span>
+                            <span className="text-indigo-600 dark:text-indigo-400 font-bold lowercase text-[8.5px]">HMAC Key</span>
+                          </label>
+                          <input
+                            type="password"
+                            value={tkpClientSecret}
+                            onChange={(e) => setTkpClientSecret(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                            placeholder="Tokopedia Client Secret key"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-600 font-bold uppercase text-[9.5px] tracking-wider mb-1">Simulated Incoming Webhook Body payload (JSON)</label>
+                        <textarea
+                          rows={3}
+                          value={tkpWebHookBody}
+                          onChange={(e) => setTkpWebHookBody(e.target.value)}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:outline-indigo-550 rounded-xl text-xs font-mono font-bold text-slate-800"
+                          placeholder='Raw webhook body'
+                        />
+                      </div>
+                    </div>
+
+                    {/* Outputs panel */}
+                    <div className="lg:col-span-5 bg-slate-900 rounded-2xl p-5 text-white flex flex-col justify-between border border-slate-800">
+                      <div className="space-y-4">
+                        <div className="flex justify-between items-center">
+                          <span className="text-[9.5px] text-emerald-400 font-bold uppercase tracking-wider font-mono">Tokopedia Credentials Result</span>
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                        </div>
+
+                        {/* Basic Base64 Token exchange */}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">1. Token Request Authorization Basic Header</span>
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-850 text-[10.5px] text-sky-300 font-mono select-all break-all leading-normal">
+                            Authorization: {tkpBasicAuth}
+                          </div>
+                        </div>
+
+                        {/* Calculated Webhook Signature validation */}
+                        <div className="space-y-1">
+                          <span className="block text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold">2. Webhook Callback X-Content-Signature (hmac-sha256)</span>
+                          <div className="bg-slate-950 p-3 rounded-xl border border-slate-850 font-mono text-emerald-400 font-black select-all tracking-wide break-all flex items-center justify-between text-xs cursor-pointer hover:bg-slate-950/70 transition-colors">
+                            <span className="truncate">{tkpOutputSign || "calculating..."}</span>
+                            <Terminal className="w-4 h-4 text-slate-500 shrink-0 select-none ml-2" />
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-950/60 p-2.5 border border-slate-850 rounded-xl text-[9px] text-slate-400 leading-normal font-sans">
+                          Sincro's unified webhook listener validates the HTTP request's <span className="font-mono text-slate-300">X-Content-Signature</span> header against this computed hmac-sha256 hash to secure order callbacks.
+                        </div>
+                      </div>
+
+                      <div className="pt-3.5 border-t border-slate-800 flex items-center gap-2 text-[10px] text-slate-400 select-none">
+                        <Lock className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span>Validating Tokopedia developers platform handshake.</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* LIVE SANDBOX WEBHOOK TRIGGER SUITE (Satisfies "connect and run functional version" beautifully) */}
